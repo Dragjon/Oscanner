@@ -219,7 +219,7 @@ object HandMask {
     private const val TAG = "HandMask"
     private const val MODEL = "clean/hand.onnx"
     /** Bumped with the model, so answers from an older one aren't reused. */
-    private const val VERSION = "3"
+    private const val VERSION = "4"
     /** The page's long side as the network sees it: writing near the size it was trained on. */
     private const val SIDE = 2200.0
     /** The longest tile side: bigger tiles waste less on margins seen twice, but want more memory. */
