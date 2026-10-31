@@ -19,6 +19,10 @@ import gen
 from net import HandNet
 
 
+# How much more a pixel of print the pen crosses counts in the loss than any other.
+CROSS_WEIGHT = 5.0
+
+
 class Pieces(IterableDataset):
     def __init__(self, args, strokes, real_share, size):
         self.args, self.strokes, self.real_share, self.size = args, strokes, real_share, size
@@ -63,7 +67,8 @@ def fixed(args, n, real, seed):
 
 def loss_fn(logit, t):
     t = t.long()
-    valid = (t != 255).float()
+    # Print the pen crosses (2) is print, and counts CROSS_WEIGHT times over.
+    valid = (t != 255).float() * torch.where(t == 2, CROSS_WEIGHT, 1.0)
     y = (t == 1).float()
     bce = F.binary_cross_entropy_with_logits(logit[:, 0], y, reduction='none')
     bce = (bce * valid).sum() / valid.sum().clamp(min=1)
@@ -76,8 +81,8 @@ def loss_fn(logit, t):
 @torch.no_grad()
 def score(net, x, y, dev):
     net.eval()
-    inter = union = 0
     tp = fp = fn = 0
+    crossed = kept = 0
     for i in range(0, len(x), 8):
         xb = x[i:i + 8].to(dev).float() / 255
         tb = y[i:i + 8].to(dev)
@@ -88,8 +93,11 @@ def score(net, x, y, dev):
         tp += (p & t & v).sum().item()
         fp += (p & ~t & v).sum().item()
         fn += (~p & t & v).sum().item()
+        c = tb == 2
+        crossed += c.sum().item()
+        kept += (c & ~p).sum().item()
     net.train()
-    return tp / max(1, tp + fp + fn), tp / max(1, tp + fp), tp / max(1, tp + fn)
+    return tp / max(1, tp + fp + fn), tp / max(1, tp + fp), tp / max(1, tp + fn), kept / max(1, crossed)
 
 
 def main():
@@ -140,11 +148,11 @@ def main():
         if step % 500 == 0 or step == args.steps:
             s = score(net, *vs, dev)
             r = score(net, *vr, dev)
-            print('step %d loss %.4f  drawn IoU %.3f (P %.3f R %.3f)  real IoU %.3f (P %.3f R %.3f)  %.0fs' %
-                  ((step, run) + s + r + (time.time() - t0,)), flush=True)
+            print('step %d loss %.4f  drawn IoU %.3f (P %.3f R %.3f) crossed print kept %.3f  real IoU %.3f (P %.3f R %.3f)  %.0fs' %
+                  ((step, run) + s + r[:3] + (time.time() - t0,)), flush=True)
             torch.save(net.state_dict(), args.out)
-            if s[0] + r[0] > best:
-                best = s[0] + r[0]
+            if s[0] + r[0] + s[3] > best:
+                best = s[0] + r[0] + s[3]
                 torch.save(net.state_dict(), args.out[:-3] + '_best.pt')
         if step >= args.steps:
             break

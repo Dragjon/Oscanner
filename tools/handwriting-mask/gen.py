@@ -5,7 +5,8 @@ lines, ruled paper, tables, graphs, boxes) and then handwriting over it (GNHK li
 make_strokes.py, plus drawn rings, ticks, underlines and crossings-out), in pen or pencil, and
 finally roughed up like a phone photo or a scanning app's cleaned page.
 
-sample() gives (rgb uint8 HxWx3, target uint8 HxW): 1 handwriting, 0 not, 255 don't score
+sample() gives (rgb uint8 HxWx3, target uint8 HxW): 1 handwriting, 0 not, 2 print the pen crosses or
+touches (not handwriting, and weighted more: it's what's easiest to get wrong), 255 don't score
 (the soft rim of a stroke). Where pen crosses print, the print wins: that pixel stays.
 
     python gen.py <fonts dir> <strokes dir> <out.png>   draws a sheet of samples to look at
@@ -475,6 +476,19 @@ def pen():
     return (random.randint(0, 60), random.randint(100, 160), random.randint(40, 100)), random.uniform(0.75, 1), False
 
 
+# Share of handwriting pieces, and of other marks, put through the print rather than beside it.
+CROSSING = 0.35
+
+
+def over_print(print_alpha, h, w, mh, mw):
+    """Where to put a piece mh x mw so it runs through the print, or None if there's none."""
+    ys, xs = np.nonzero(print_alpha > 0.5)
+    if not len(ys):
+        return None
+    i = random.randrange(len(ys))
+    return int(xs[i]) - random.randint(0, max(1, mw)), int(ys[i]) - random.randint(mh // 4, max(mh // 4 + 1, 3 * mh // 4))
+
+
 def handwriting_layer(a, h, w, answer_lines, print_alpha):
     L = Layer(h, w)
     pens = [pen() for _ in range(random.choice([1, 1, 1, 2, 2, 3]))]
@@ -495,7 +509,11 @@ def handwriting_layer(a, h, w, answer_lines, print_alpha):
                 ang = random.uniform(-8, 8)
                 M = cv2.getRotationMatrix2D((s.shape[1] / 2, s.shape[0] / 2), ang, 1)
                 s = cv2.warpAffine(s, M, (s.shape[1], s.shape[0]))
-            if answer_lines and random.random() < 0.6:
+            through = over_print(print_alpha, h, w, s.shape[0], s.shape[1]) if random.random() < CROSSING else None
+            if through:
+                # Working written over the question: through its words.
+                x, yy = through
+            elif answer_lines and random.random() < 0.6:
                 ly, x0, x1 = random.choice(answer_lines)
                 x = random.randint(x0 - 20, max(x0 - 19, x1 - s.shape[1] // 2))
                 yy = ly - int(s.shape[0] * random.uniform(0.6, 0.95))
@@ -522,7 +540,7 @@ def handwriting_layer(a, h, w, answer_lines, print_alpha):
             if kind in ('underline', 'strike', 'ring') and answer_lines and random.random() < 0.5:
                 ly, x0, x1 = random.choice(answer_lines)
                 yy = ly - (int(size * 0.3) if kind != 'underline' else random.randint(-int(size), 2))
-            elif kind in ('underline', 'strike', 'ring'):
+            elif kind in ('underline', 'strike', 'ring') or random.random() < CROSSING:
                 # Around, under or through print.
                 ys, xs = np.nonzero(print_alpha > 0.5)
                 if len(ys):
@@ -607,6 +625,9 @@ def sample(a, h=384, w=384):
     target = np.zeros((h, w), np.uint8)
     target[(hw > 0.3) & (pr < 0.4)] = 1
     target[(hw > 0.08) & (hw <= 0.3) & (pr < 0.4)] = 255
+    # Print the pen runs over, or within a pixel or two of: what's most often taken with the pen.
+    near = cv2.dilate((hw > 0.3).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    target[near & (pr >= 0.4)] = 2
     if random.random() < 0.15:
         img = np.clip(img / max(1e-3, float(np.percentile(img, 99))), 0, 1)
         return np.ascontiguousarray((img * 255).astype(np.uint8)), target
